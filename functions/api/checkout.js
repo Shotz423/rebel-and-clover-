@@ -72,24 +72,47 @@ async function loadCatalog(context) {
 }
 
 /* Which artwork format a bag line is for (matches the site's own logic). */
-const artFormat = option => (/poster/i.test(option) ? 'poster' : /digital/i.test(option) ? 'wallpaper' : 'framed');
-const FORMAT_LABEL = { framed: 'Framed print', poster: 'Poster (unframed)', wallpaper: 'Digital wallpaper (download)' };
+const FORMAT_LABEL = { framed: 'Framed print', poster: 'Poster print', wallpaper: 'Digital wallpaper', printable: 'Printable art (digital)', bundle: 'Printable + wallpaper bundle (digital)' };
+const DIGITAL_FORMATS = new Set(['wallpaper', 'printable', 'bundle']);
+/* Which download files a digital purchase unlocks (they live in the site's /digital folder,
+   which is locked — only /api/download hands them out, and only for paid orders). */
+function digitalFiles(p, fmt) {
+  if (fmt === 'printable') return [p.id + '--printable.jpg'];
+  if (fmt === 'bundle') return [p.id + '--printable.jpg', p.id + '--wallpaper.jpg'];
+  return [p.id + '--wallpaper.jpg'];
+}
+function artFormat(p, option) {
+  const keys = Object.keys(p.prices || {});
+  const exact = keys.find(k => FORMAT_LABEL[k] === option);
+  if (exact) return exact;
+  const guess = /poster/i.test(option) ? 'poster' : /bundle/i.test(option) ? 'bundle' : /printable/i.test(option) ? 'printable' : /digital/i.test(option) ? 'wallpaper' : 'framed';
+  return keys.includes(guess) ? guess : keys[0];
+}
 
 /* Works out the real price and a clean description for one bag line.
    Returns null when the item can't be sold. */
 function priceLine(p, option) {
   if (!p) return null;
-  if (p.type === 'capsule' || p.catalogState === 'review' || p.catalogState === 'collection') return null;
+  if (p.type === 'capsule' || p.catalogState === 'review' || p.catalogState === 'collection' || p.comingSoon) return null;
 
   if (p.dept === 'art' && p.prices) {
-    const fmt = artFormat(option);
+    const fmt = artFormat(p, option);
     const price = p.prices[fmt];
     if (typeof price !== 'number' || price <= 0) return null;
-    return { price, description: FORMAT_LABEL[fmt], digital: fmt === 'wallpaper' };
+    const digital = DIGITAL_FORMATS.has(fmt);
+    return { price, description: FORMAT_LABEL[fmt], digital, files: digital ? digitalFiles(p, fmt) : [] };
   }
 
   if (typeof p.price !== 'number' || p.price <= 0) return null;
 
+  if (p.logos) {
+    const logo = p.logos.find(x => String(option).endsWith(' / ' + x.name));
+    if (!logo) return null;
+    const size = String(option).includes('|') ? String(option).split('|')[0].trim() : '';
+    if (Array.isArray(p.sizes) && p.sizes.length > 1 && !p.sizes.includes(size)) return { sizeProblem: true };
+    const colour = clean(String(option).split('|').pop().replace(/ \/ [^/]*$/, ''), 120) || logo.color;
+    return { price: p.price, description: clean(`${size ? 'Size ' + size + ' · ' : ''}${colour} · ${logo.name} logo`, 250), digital: false, image: logo.image };
+  }
   const wearable = (p.dept === 'apparel' || p.dept === 'hats');
   if (wearable) {
     const size = String(option).split('|')[0].trim();
@@ -100,7 +123,7 @@ function priceLine(p, option) {
   }
 
   const digital = p.dept === 'wallpapers' && p.catalogState !== 'active';
-  return { price: p.price, description: digital ? 'Digital artwork (download)' : (clean(option, 120) || 'Made to order'), digital };
+  return { price: p.price, description: digital ? 'Digital artwork (download)' : (clean(option, 120) || 'Made to order'), digital, files: digital ? digitalFiles(p, 'wallpaper') : [] };
 }
 
 /* ---------- GET /api/checkout → is checkout switched on? ---------- */
@@ -136,7 +159,12 @@ export async function onRequestPost(context) {
     const priced = priceLine(p, option);
     if (!priced) return json({ error: `“${p.title}” can't be ordered online yet. Please remove it from your bag.` }, 400);
     if (priced.sizeProblem) return json({ error: `Please remove “${p.title}” and add it again with a size.` }, 400);
-    const img = catalog.assets[p.image];
+    for (const file of priced.files || []) {
+      let ok = false;
+      try { const r = await context.env.ASSETS.fetch(new URL('/digital/' + file, request.url)); ok = r.ok; } catch (e) { ok = false; }
+      if (!ok) return json({ error: `The download file for “${p.title}” isn't uploaded yet. Please remove it from your bag for now.` }, 400);
+    }
+    const img = catalog.assets[priced.image || p.image];
     lines.push({ p, qty, ...priced, image: img ? origin + '/' + img.replace(/^\//, '') : null });
   }
 
@@ -146,7 +174,7 @@ export async function onRequestPost(context) {
 
   const f = new URLSearchParams();
   f.append('mode', 'payment');
-  f.append('success_url', `${origin}/?order=${ref}#order-complete`);
+  f.append('success_url', `${origin}/?order=${ref}&session_id={CHECKOUT_SESSION_ID}#order-complete`);
   f.append('cancel_url', `${origin}/#bag`);
   f.append('client_reference_id', ref);
   f.append('billing_address_collection', 'auto');
@@ -174,12 +202,22 @@ export async function onRequestPost(context) {
   }
   if (setting(env, 'STRIPE_TAX')) f.append('automatic_tax[enabled]', 'true');
 
-  const msg = physical ? setting(env, 'CHECKOUT_MESSAGE') : 'Thank you for supporting Rebel & Clover. Your digital artwork will be emailed to you after payment.';
+  const hasDigital = lines.some(l => l.digital);
+  const dlNote = 'Your digital download appears on the next screen right after you pay. You can get it again any time at ' + origin.replace(/^https?:\/\//, '') + '/#downloads using this email.';
+  const msg = physical ? setting(env, 'CHECKOUT_MESSAGE') + (hasDigital ? ' ' + dlNote : '') : 'Thank you for supporting Rebel & Clover. ' + dlNote;
   if (msg) f.append('custom_text[submit][message]', clean(msg, 1000));
 
   // Order summary on the payment itself, so Brian sees it in Stripe and in his email.
   const summary = lines.map(l => `${l.qty}× ${l.p.title} — ${l.description}`).join(' | ');
   f.append('metadata[order_ref]', ref);
+  // the download files this order unlocks (read back by /api/order and /api/download)
+  const files = [...new Set(lines.flatMap(l => l.files || []))];
+  let chunk = '', n = 0;
+  for (const file of files) {
+    if ((chunk + ',' + file).length > 480) { f.append(`metadata[dl${n++}]`, chunk); chunk = ''; }
+    chunk = chunk ? chunk + ',' + file : file;
+  }
+  if (chunk) f.append(`metadata[dl${n}]`, chunk);
   f.append('metadata[items]', clean(summary, 490));
   f.append('payment_intent_data[description]', clean(`Rebel & Clover order ${ref}: ${summary}`, 900));
   f.append('payment_intent_data[metadata][order_ref]', ref);
