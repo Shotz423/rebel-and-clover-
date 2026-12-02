@@ -259,7 +259,7 @@ details.acc{border-top:1px solid var(--line);padding-top:8px}details.acc summary
 .fit-photo img,.fit-result img{width:100%;display:block}
 .fit-result{flex-direction:column}.fit-result .btn-row{padding:12px;gap:8px;flex-wrap:wrap}
 .fit-empty{padding:30px 22px;text-align:center;color:#a7a79e;font-size:14px;line-height:1.5}
-.fit-file{cursor:pointer}.fit-consent{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:12.5px;line-height:1.45;color:#c9c9bf}.fit-consent input{margin-top:3px;accent-color:var(--gold,#d8b064);width:18px;height:18px;flex:none}
+.fit-file{cursor:pointer}.fit-locked .fit-file{opacity:.35;cursor:not-allowed;pointer-events:none;filter:grayscale(1)}.fit-lock{margin:10px 0 0;font-size:12.5px;color:var(--gold,#d8b064)}.fit-consent{padding:12px;border:1px dashed rgba(216,176,100,.55);border-radius:10px}.fit-consent.ok{border-style:solid;border-color:rgba(64,160,100,.6)}.fit-consent{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:12.5px;line-height:1.45;color:#c9c9bf}.fit-consent input{margin-top:3px;accent-color:var(--gold,#d8b064);width:18px;height:18px;flex:none}
 .fit-picked{display:grid;gap:8px;margin:12px 0}.fit-chip{display:flex;gap:12px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:12px}
 .fit-chip .panel{width:58px;height:58px;flex:none;border-radius:8px;overflow:hidden}.fit-thumb img{width:100%;height:100%;object-fit:cover}.fit-chip b{display:block;font-size:13px}.fit-chip small{display:block;color:#b8b8ae;font-size:12px}.fit-chip .x{margin-left:auto;background:none;border:0;color:#ddd;font-size:22px;cursor:pointer;padding:4px 8px}
 .fit-group{margin-top:12px}.fit-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:6px}
@@ -801,8 +801,9 @@ function renderFit(){const root=document.getElementById('fitRoot');if(!root)retu
   root.innerHTML=`<div class="fit">
   <section class="fit-step"><div class="pick-head">1 · Your photo</div>
     <div class="fit-photo">${TRY.photo?`<img src="${TRY.photo}" alt="Your photo">`:'<div class="fit-empty">Full body or waist-up, facing the camera, good light, plain background works best.</div>'}</div>
-    <div class="btn-row"><label class="btn btn-volt fit-file">Take a photo<input type="file" accept="image/*" capture="user" id="fitCam" hidden></label><label class="btn fit-file">Upload a photo<input type="file" accept="image/*" id="fitUp" hidden></label></div>
-    <label class="fit-consent"><input type="checkbox" id="fitConsent" ${TRY.consent?'checked':''}> I'm 18 or older (or have a parent's OK). I agree my photo is sent to our try-on partner only to make this picture. Rebel &amp; Clover doesn't keep it.</label>
+    <label class="fit-consent${TRY.consent?' ok':''}"><input type="checkbox" id="fitConsent" ${TRY.consent?'checked':''}> <span>I'm 18 or older (or have a parent's OK). I agree my photo is sent to our try-on partner only to make this picture. Rebel &amp; Clover doesn't keep it.</span></label>
+    ${TRY.consent?'':'<p class="fit-lock">☝︎ Read and tick the box above to unlock the camera and upload buttons.</p>'}
+    <div class="btn-row${TRY.consent?'':' fit-locked'}"><label class="btn btn-volt fit-file" aria-disabled="${!TRY.consent}">Take a photo<input type="file" accept="image/*" capture="user" id="fitCam" hidden ${TRY.consent?'':'disabled'}></label><label class="btn fit-file" aria-disabled="${!TRY.consent}">Upload a photo<input type="file" accept="image/*" id="fitUp" hidden ${TRY.consent?'':'disabled'}></label></div>
   </section>
   <section class="fit-step"><div class="pick-head">2 · What you're trying on<span>${TRY.items.length}/3</span></div>
     <div class="fit-picked">${TRY.items.length?TRY.items.map(it=>`<div class="fit-chip"><span class="panel fit-thumb" style="--pb:${pb(it.thumb)}"><img src="${it.src}" alt="" style="object-position:${it.crop<1?'0% 50%':'50% 50%'}"></span><div><b>${enc(SLOT_NAME[it.slot])}</b><small>${enc(it.label)}</small></div><button type="button" class="x" data-try-remove="${enc(it.id)}" aria-label="Remove ${enc(it.label)}">×</button></div>`).join(''):'<p class="small muted">Nothing picked yet — choose below, or press “Try it on you” on any product page to bring your chosen colors here.</p>'}</div>
@@ -814,7 +815,7 @@ function renderFit(){const root=document.getElementById('fitRoot');if(!root)retu
     <div class="fit-result">${TRY.busy?`<div class="fit-wait"><i></i><p>${enc(TRY.stage||'Getting ready…')}</p><small>This usually takes 15–40 seconds.</small></div>`:TRY.result?`<img src="${TRY.result}" alt="You wearing your picks"><div class="btn-row"><a class="btn btn-volt" href="${TRY.result}" download="rebel-and-clover-fitting-room.jpg">Save picture</a>${TRY.items.map(it=>`<a class="btn" href="#product/${encodeURIComponent(it.id)}">Shop ${enc(byId[it.id]?.title||'')}</a>`).join('')}</div>`:'<div class="fit-empty">Your look appears here.</div>'}</div>
     <p class="small muted">Preview made by AI from your photo — it shows the look, not the fit, and details can vary slightly. Check the size guide before ordering.</p>
   </section></div>`}
-async function fitPhoto(file){if(!file)return;if(!/^image\//.test(file.type)&&!/\.(heic|heif)$/i.test(file.name)){TRY.error='Please choose a photo.';renderFit();return}
+async function fitPhoto(file){if(!file||!TRY.consent)return;if(!/^image\//.test(file.type)&&!/\.(heic|heif)$/i.test(file.name)){TRY.error='Please choose a photo.';renderFit();return}
   try{const url=URL.createObjectURL(file);TRY.photo=await shrink(url,1280,1,0.86);URL.revokeObjectURL(url);TRY.result=null;TRY.error=''}catch(e){TRY.error='That photo could not be opened. Try a JPG or PNG (on iPhone: Settings › Camera › Formats › Most Compatible).'}renderFit()}
 async function fitRun(){if(TRY.busy)return;TRY.error='';
   if(!TRY.photo){TRY.error='Add a photo of yourself first.';renderFit();return}
@@ -833,7 +834,7 @@ async function fitRun(){if(TRY.busy)return;TRY.error='';
     if(!TRY.result)throw new Error('That took too long. Please try again.')}
   catch(e){TRY.error=e.message||'Something went wrong. Please try again.'}
   TRY.busy=false;if(state.view==='fitting-room')renderFit()}
-document.addEventListener('change',e=>{if(e.target.id==='fitCam'||e.target.id==='fitUp')fitPhoto(e.target.files&&e.target.files[0]);if(e.target.id==='fitConsent')TRY.consent=e.target.checked});
+document.addEventListener('change',e=>{if(e.target.id==='fitCam'||e.target.id==='fitUp')fitPhoto(e.target.files&&e.target.files[0]);if(e.target.id==='fitConsent'){TRY.consent=e.target.checked;if(!TRY.consent){TRY.photo=null;TRY.result=null}renderFit()}});
 document.addEventListener('click',e=>{const t=e.target.closest('[data-try-add],[data-try-remove],[data-try-home],[data-action="try-run"],[data-action="try-on"]');if(!t)return;
   if(t.dataset.tryHome){const p=byId[t.dataset.tryHome];if(p)tryAdd(tryItemFromProduct(p,false));return}
   if(t.dataset.tryAdd){const p=byId[t.dataset.tryAdd];if(p){if(TRY.items.some(x=>x.id===p.id))TRY.items=TRY.items.filter(x=>x.id!==p.id);else tryAdd(tryItemFromProduct(p,false))}renderFit();return}
