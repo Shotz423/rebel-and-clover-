@@ -111,7 +111,8 @@ function priceLine(p, option) {
     const size = String(option).includes('|') ? String(option).split('|')[0].trim() : '';
     if (Array.isArray(p.sizes) && p.sizes.length > 1 && !p.sizes.includes(size)) return { sizeProblem: true };
     const colour = clean(String(option).split('|').pop().replace(/ \/ [^/]*$/, ''), 120) || logo.color;
-    return { price: p.price, description: clean(`${size ? 'Size ' + size + ' · ' : ''}${colour} · ${logo.name} logo`, 250), digital: false, image: logo.image };
+    const price = typeof logo.price === 'number' && logo.price > 0 ? logo.price : p.price;
+    return { price, description: clean(`${size ? 'Size ' + size + ' · ' : ''}${colour} · ${logo.name} ${logo.kind === 'art' ? 'design' : 'logo'}`, 250), digital: false, image: logo.image };
   }
   const wearable = (p.dept === 'apparel' || p.dept === 'hats');
   if (wearable) {
