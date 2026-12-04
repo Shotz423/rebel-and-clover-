@@ -789,6 +789,12 @@ function flatLUT(cols,bgL){let st=cols.map(h=>{const c=hex2rgb(h);return {c,Y:rg
 function inkLUT(cols){const st=cols.map(h=>{const c=hex2rgb(h);return {c,Y:rgb2lab(c)[0]}}).sort((a,b)=>a.Y-b.Y);let stops;
   if(st.length===1){const c=st[0].c;stops=[[0,c.map(v=>v*0.5)],[0.45,c],[1,c.map(v=>v+(255-v)*0.14)]]}
   else stops=st.map((s,i)=>[i/(st.length-1),s.c]);const lut=[];for(let i=0;i<256;i++){const t=i/255;let k=0;while(k<stops.length-2&&t>stops[k+1][0])k++;const [t0,c0]=stops[k],[t1,c1]=stops[k+1];const u=Math.max(0,Math.min(1,(t-t0)/(t1-t0||1)));lut.push(c0.map((v,j)=>v+(c1[j]-v)*u))}return lut}
+/* chrome logos: turn a colour into a polished-metal ramp, so the logo keeps every reflection and bevel of the chrome photo, just in the new colour.
+   t = how bright that bit of chrome is (0 = deepest shadow, 1 = brightest glint); tm = the logo's average brightness, which gets the exact colour picked */
+function metalLUT(hex,tm,bgL){const [L,a,b]=rgb2lab(hex2rgb(hex));const k0=0.1+0.5*Math.pow(L/100,2);tm=Math.max(0.3,Math.min(0.7,tm));
+  /* on a light garment the brightest glints are toned down so they don't vanish into the fabric */const lt=bgL!=null&&bgL>70?0.55:1,top=lt<1?Math.min(L+(100-L)*(0.85+0.09*L/100)*lt,bgL-10):L+(100-L)*(0.85+0.09*L/100);
+  const A=[[0,L*k0,0.55],[tm*0.55,L*(k0+(1-k0)*0.55),0.9],[tm,L,1],[tm+(1-tm)*0.55,L+(100-L)*(0.3+0.2*L/100)*lt,0.85],[1,Math.max(L,top),lt<1?0.5:0.18]];const lut=[];
+  for(let i=0;i<256;i++){const t=i/255;let k=0;while(k<A.length-2&&t>A[k+1][0])k++;const [t0,L0,c0]=A[k],[t1,L1,c1]=A[k+1];const u=_sm(0,1,(t-t0)/(t1-t0||1));const Lo=L0+(L1-L0)*u,co=c0+(c1-c0)*u;lut.push(lab2rgb(Math.min(99,Lo),a*co,b*co))}return lut}
 const _layerImg={},_liveCache={},_livePending={};
 /* is this bit of logo printed straight on the fabric (flip it for contrast) or on a sewn patch (leave it)? */
 function onFab(l,p,w,h){const i=p>>2,x=i%w,y=(i-x)/w,s=w/1740;let n=0,c=0;for(const r of [10*s,22*s])for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[-.7,.7],[.7,-.7],[-.7,-.7]]){const xx=Math.round(x+dx*r),yy=Math.round(y+dy*r);if(xx<0||yy<0||xx>=w||yy>=h)continue;n++;if(l[(yy*w+xx)*4]>128)c++}return _sm(0.2,0.5,n?c/n:1)}
@@ -805,15 +811,17 @@ async function renderLive(key,garment,inkSpec){const M=LAYERS[key];const [im,ly]
   const cols=inkSpec?parseColors(inkSpec):null;const G=cols?(M.flat?flatLUT(cols,M.patchL!=null?M.patchL:(garment?rgb2lab(hex2rgb(garment))[0]:M.Lref)):inkLUT(cols)):null;
   let flip=false;if(!G&&T&&!M.noflip){if(M.exact||M.forceflip||/^(studio|mock)-/.test(key))flip=true;else if(M.neutral>0.2&&M.ih){let close=0,far=0;M.ih.forEach((f,i)=>{const L=i*10+5;if(Math.abs(L-Lt)<28)close+=f;if(Math.abs(L-Lt)>50)far+=f});flip=close>0.55&&far<0.25}}
   const y0=M.iy0,y1=Math.max(M.iy1,M.iy0+0.05);const kG=flip&&Lt!=null?1:null;
-  let CH=null;if(G&&M.chrome){const st=cols.map(h=>hex2rgb(h));const A=st[0],Bc=st.length>1?st[1]:A.map(v=>v*0.5);
+  let CH=null;if(G&&M.chrome){
     const Yv=new Float32Array(w*h);for(let i=0,p=0;i<w*h;i++,p+=4)Yv[i]=(0.2126*d[p]+0.7152*d[p+1]+0.0722*d[p+2])/255;
     const box=(src,R)=>{const tmp=new Float32Array(w*h),out=new Float32Array(w*h);for(let y=0;y<h;y++){let s=0;const o=y*w;for(let x=-R;x<=R;x++)s+=src[o+Math.min(w-1,Math.max(0,x))];for(let x=0;x<w;x++){tmp[o+x]=s/(2*R+1);s+=src[o+Math.min(w-1,x+R+1)]-src[o+Math.max(0,x-R)]}}for(let x=0;x<w;x++){let s=0;for(let y=-R;y<=R;y++)s+=tmp[Math.min(h-1,Math.max(0,y))*w+x];for(let y=0;y<h;y++){out[y*w+x]=s/(2*R+1);s+=tmp[Math.min(h-1,y+R+1)*w+x]-tmp[Math.max(0,y-R)*w+x]}}return out};
-    const Iv=new Float32Array(w*h);for(let i=0,p=0;i<w*h;i++,p+=4)Iv[i]=l[p+1]/255;const sc_=w/1740,Yb=box(box(Yv,Math.max(3,Math.round(9*sc_))),Math.max(3,Math.round(9*sc_))),Ib0=box(Iv,Math.max(1,Math.round(2*sc_)));const Ie=Iv,Ib=box(Ie,Math.max(1,Math.round(2*sc_)));
-    CH={A,B:Bc,Yv,Yb,Ib,Ie}}
+    const Ie=new Float32Array(w*h);let n=0,sum=0;for(let i=0,p=0;i<w*h;i++,p+=4){Ie[i]=l[p+1]/255;if(Ie[i]>0.9){n++;sum+=Math.max(0,Math.min(1,(Yv[i]-y0)/(y1-y0)))}}
+    const tm=n?sum/n:0.5,Ib=box(Ie,Math.max(1,Math.round(2*w/1740)));
+    const bgL=T?T.Lt:M.Lref;CH={R:metalLUT(cols[0],tm,bgL),E:cols.length>1?metalLUT(cols[1],tm,bgL):null,Yv,Ib,Ie}}
   const dg=T?Math.max(0.5,Math.min(1.6,Math.pow((Lt+8)/(M.Lref+8),0.35))):1;
   for(let p=0;p<d.length;p+=4){const fw=l[p]/255,ink=l[p+1]/255;if(fw===0&&(ink===0||(!G&&!flip)))continue;
     let r=d[p],g=d[p+1],b=d[p+2];
-    if(CH&&CH.Ie[p>>2]>0){const ink=CH.Ie[p>>2],i=p>>2,t=Math.max(0,Math.min(1,(CH.Yv[i]-y0)/(y1-y0))),tb=Math.max(0,Math.min(1,(CH.Yb[i]-y0)/(y1-y0))),ed=Math.max(0,Math.min(1,(1-CH.Ib[i])*2.6)),sh=(0.8+0.34*tb)*(0.95+0.1*t);const c=CH.A.map((v,j)=>{const f=Math.min(255,v*sh);return f+(CH.B[j]-f)*ed});
+    if(CH&&CH.Ie[p>>2]>0){const i=p>>2,ink=CH.Ie[i],t=Math.max(0,Math.min(1,(CH.Yv[i]-y0)/(y1-y0)));let c=CH.R[Math.round(t*255)];
+      if(CH.E){const ed=Math.max(0,Math.min(1,(1-CH.Ib[i])*2.6));if(ed>0){const e=CH.E[Math.round((0.3+0.7*t)*255)];c=c.map((v,j)=>v+(e[j]-v)*ed)}}
       if(T){const n=T.neu[l[p+2]];r=(1-fw)*(r+(c[0]-r)*ink)+fw*n[0];g=(1-fw)*(g+(c[1]-g)*ink)+fw*n[1];b=(1-fw)*(b+(c[2]-b)*ink)+fw*n[2]}else{r+=(c[0]-r)*ink;g+=(c[1]-g)*ink;b+=(c[2]-b)*ink}d[p]=r;d[p+1]=g;d[p+2]=b;continue}
     if(T){const o=T.old[l[p+2]],n=T.neu[l[p+2]];
       if(ink>0&&(G||flip)){const a=Math.max(1-fw,0.4);let Pr=(r-fw*o[0])/a,Pg=(g-fw*o[1])/a,Pb=(b-fw*o[2])/a;Pr=Math.max(0,Math.min(255,Pr));Pg=Math.max(0,Math.min(255,Pg));Pb=Math.max(0,Math.min(255,Pb));
