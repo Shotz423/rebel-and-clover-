@@ -143,6 +143,20 @@ export async function onRequestGet({ env }) {
   });
 }
 
+/* Members-only early access: a product with "earlyAccessUntil" (ISO date) in the
+   catalog can only be ordered by a signed-in member (verified email) until that date. */
+async function verifiedMember(request, env) {
+  const url = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const tok = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!url || !env.SUPABASE_ANON_KEY || !tok || tok.length > 4000) return null;
+  try {
+    const r = await fetch(url + '/auth/v1/user', { headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + tok } });
+    if (!r.ok) return null;
+    const u = await r.json();
+    return u && u.id && u.email && (u.email_confirmed_at || u.confirmed_at) ? u : null;
+  } catch (e) { return null; }
+}
+
 /* ---------- POST /api/checkout → create a Stripe Checkout Session ---------- */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -159,11 +173,16 @@ export async function onRequestPost(context) {
 
   const origin = new URL(request.url).origin;
   const lines = [];
+  let member; // checked only if the bag has an early-access piece
   for (const it of items) {
     const p = catalog.byId[it && it.id];
     const option = clean(it && it.option, 300);
     const qty = Math.floor(Number(it && it.qty));
     if (!p || !(qty >= 1 && qty <= MAX_QTY)) return json({ error: 'Something in your bag is no longer available. Please remove it and try again.' }, 400);
+    if (p.earlyAccessUntil && Date.parse(p.earlyAccessUntil) > Date.now()) {
+      if (member === undefined) member = await verifiedMember(request, env);
+      if (!member) return json({ error: `“${p.title}” is in members-only early access right now. Sign in to Member HQ to order it.` }, 403);
+    }
     const priced = priceLine(p, option);
     if (!priced) return json({ error: `“${p.title}” can't be ordered online yet. Please remove it from your bag.` }, 400);
     if (priced.sizeProblem) return json({ error: `Please remove “${p.title}” and add it again with a size.` }, 400);
@@ -185,6 +204,9 @@ export async function onRequestPost(context) {
   f.append('success_url', `${origin}/?order=${ref}&session_id={CHECKOUT_SESSION_ID}#order-complete`);
   f.append('cancel_url', `${origin}/#bag`);
   f.append('client_reference_id', ref);
+  // signed-in member: lock checkout to their account email so the order (and its points) lands in Member HQ
+  if (member === undefined && /^Bearer\s+\S/i.test(request.headers.get('authorization') || '')) member = await verifiedMember(request, env);
+  if (member && member.email) f.append('customer_email', String(member.email).toLowerCase());
   f.append('billing_address_collection', 'auto');
   f.append('phone_number_collection[enabled]', 'true');
   lines.forEach((l, i) => {
