@@ -25,9 +25,12 @@
 const RULES = {
   LIVE: false,
   POINTS_PER_DOLLAR: 1, // on the order subtotal (shipping and tax don't earn points)
+  // Early access to drops is earned, not given at sign-up: members need this many points
+  // (100 = Trailblazer). Set to 0 to give every member early access.
+  EARLY_ACCESS_MIN_POINTS: 100,
   RANKS: [
-    { name: 'Rookie', min: 0, perk: 'Welcome to the Crew — early access to every drop.' },
-    { name: 'Trailblazer', min: 100, perk: 'Member-only design previews and votes.' },
+    { name: 'Rookie', min: 0, perk: 'Points on every order and an email when a drop opens.' },
+    { name: 'Trailblazer', min: 100, perk: 'Early access — shop every drop before it goes public.' },
     { name: 'Rebel', min: 300, perk: 'A members-only colorway each drop.' },
     { name: 'Outlaw', min: 750, perk: 'Invites to Rebel & Clover events.' },
     { name: 'Legend', min: 1500, perk: 'Your name in the Legends roll and first pick of numbered pieces.' },
@@ -121,6 +124,7 @@ export async function onRequestGet(context) {
   const points = Math.floor(sessions.reduce((t, s) => t + (s.amount_subtotal || 0), 0) / 100 * RULES.POINTS_PER_DOLLAR);
   const now = Date.now();
   const early = cat.products.filter(p => p.earlyAccessUntil && Date.parse(p.earlyAccessUntil) > now).map(p => ({ id: p.id, until: p.earlyAccessUntil }));
+  const earlyMin = RULES.EARLY_ACCESS_MIN_POINTS;
 
   return json({
     email,
@@ -133,6 +137,8 @@ export async function onRequestGet(context) {
     ranks: RULES.RANKS,
     pointsPerDollar: RULES.POINTS_PER_DOLLAR,
     early,
+    earlyMin,
+    earlyEligible: points >= earlyMin,
   });
 }
 

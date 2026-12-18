@@ -157,6 +157,25 @@ async function verifiedMember(request, env) {
   } catch (e) { return null; }
 }
 
+/* Must match EARLY_ACCESS_MIN_POINTS and POINTS_PER_DOLLAR in functions/api/member.js */
+const EARLY_ACCESS_MIN_POINTS = 100;
+const POINTS_PER_DOLLAR = 1;
+async function pointsFor(env, email) {
+  let cents = 0, after = '';
+  try {
+    for (let page = 0; page < 5; page++) {
+      const q = 'checkout/sessions?status=complete&limit=100&customer_details[email]=' + encodeURIComponent(String(email).toLowerCase()) + (after ? '&starting_after=' + after : '');
+      const res = await fetch('https://api.stripe.com/v1/' + q, { headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } });
+      const d = await res.json();
+      if (!res.ok) return 0;
+      for (const s of d.data || []) if (s.payment_status === 'paid') cents += s.amount_subtotal || 0;
+      if (!d.has_more || !(d.data || []).length) break;
+      after = d.data[d.data.length - 1].id;
+    }
+  } catch (e) { return 0; }
+  return Math.floor(cents / 100 * POINTS_PER_DOLLAR);
+}
+
 /* ---------- POST /api/checkout → create a Stripe Checkout Session ---------- */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -173,7 +192,7 @@ export async function onRequestPost(context) {
 
   const origin = new URL(request.url).origin;
   const lines = [];
-  let member; // checked only if the bag has an early-access piece
+  let member, memberPoints; // checked only if the bag has an early-access piece
   for (const it of items) {
     const p = catalog.byId[it && it.id];
     const option = clean(it && it.option, 300);
@@ -181,7 +200,9 @@ export async function onRequestPost(context) {
     if (!p || !(qty >= 1 && qty <= MAX_QTY)) return json({ error: 'Something in your bag is no longer available. Please remove it and try again.' }, 400);
     if (p.earlyAccessUntil && Date.parse(p.earlyAccessUntil) > Date.now()) {
       if (member === undefined) member = await verifiedMember(request, env);
-      if (!member) return json({ error: `“${p.title}” is in members-only early access right now. Sign in to Member HQ to order it.` }, 403);
+      if (!member) return json({ error: `“${p.title}” is in early access for Clover Crew members right now. Sign in to Member HQ to order it.` }, 403);
+      if (memberPoints === undefined) memberPoints = await pointsFor(env, member.email);
+      if (memberPoints < EARLY_ACCESS_MIN_POINTS) return json({ error: `“${p.title}” is in early access for members with ${EARLY_ACCESS_MIN_POINTS}+ points. It opens to everyone soon.` }, 403);
     }
     const priced = priceLine(p, option);
     if (!priced) return json({ error: `“${p.title}” can't be ordered online yet. Please remove it from your bag.` }, 400);
