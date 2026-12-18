@@ -133,6 +133,13 @@ export async function onRequestGet({ env }) {
   return json({
     ready: !!key,
     mode: key ? (/_test_/.test(key) ? 'test' : 'live') : null,
+    // so the storefront can show the real shipping terms (Shipping & returns page, bag, product pages)
+    shipping: {
+      flat: setting(env, 'SHIPPING_FLAT_RATE'),
+      freeOver: setting(env, 'FREE_SHIPPING_OVER'),
+      shipTo: setting(env, 'SHIP_TO'),
+      tax: setting(env, 'STRIPE_TAX'),
+    },
   });
 }
 
